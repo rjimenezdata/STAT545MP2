@@ -1,0 +1,237 @@
+---
+title: "MP2"
+author: "Ruben Jimenez, Cameron An, Faran Igani"
+format: html
+---
+
+## Load Denver Nuggets Shot Data
+
+```{r}
+## --- application ---
+
+# shot attempt count data
+data("nba_nuggets_shots", package = "ISAR")
+df_pg <- nba_nuggets_shots |>
+  filter(isShotAttempted) |>
+  mutate(home = as.integer(slugTeamHome == "DEN")) |>
+  group_by(idGame, idPlayer, namePlayer) |>
+  summarize(
+    y = n(),
+    home = first(home),
+    mean_dist = mean(distanceShot, na.rm = TRUE),
+    .groups = "drop"
+  )
+head(df_pg)
+
+```
+
+## Fit Poisson GLM
+
+```{r}
+# fit a poisson glmm with... 
+# fixed effects: beta_1 -- home (at home vs. away), beta_2 -- mean_distance (average distance of shots attempted)
+# random effect: beta_est -- player (use idPlayer)
+# response: y (shot attempt count per game)
+
+y      <- df_pg$y
+dist   <- df_pg$mean_dist
+home   <- df_pg$home
+player <- df_pg$idPlayer
+
+player_fac <- factor(df_pg$idPlayer)
+player     <- as.integer(player_fac)
+G          <- nlevels(player_fac)
+N          <- length(y)
+
+code <- nimbleCode({
+  
+  # fixed effects specification
+  for (j in 1:N) {
+    y[j] ~ dpois(lambda[j])
+    log(lambda[j]) <- beta0 + beta_dist * dist[j] + beta_home * home[j] + b[player[j]]
+  }
+  
+  # random effects specification
+  for (i in 1:G) {
+    b[i] ~ dnorm(0, sd = sigma_b)
+  }
+  
+  # priors on coefficients
+  beta0 ~ dnorm(0, sd = 10)
+  beta_dist ~ dnorm(0, sd = 10)
+  beta_home ~ dnorm(0, sd = 10)
+  
+  # half-normal prior for sigma_b via |t|
+  t ~ dnorm(0, sd = 1)
+  sigma_b <- abs(t)
+})
+
+constants <- list(N = N, G = G, dist = dist, home = home, player = player)
+data_list <- list(y = y)
+
+inits <- function() list(
+  beta0 = 0, beta_dist = 0, beta_home = 0,
+  b = rep(0, G),
+  t = 1
+)
+
+m <- nimbleModel(code, constants = constants, data = data_list, inits = inits())
+cm <- compileNimble(m)
+
+conf <- configureMCMC(m, monitors = c("beta0", "beta_dist", "beta_home", "sigma_b", "b"))
+mcmc <- buildMCMC(conf)
+cmcmc <- compileNimble(mcmc, project = m, resetFunctions = TRUE)
+
+samps <- runMCMC(
+  cmcmc,
+  niter = 8000,
+  nburnin = 2000,
+  nchains = 2,
+  setSeed = TRUE
+)
+
+colMeans(samps[[1]][, c("beta0", "beta_home", "beta_dist", "sigma_b")])
+
+# draws for random effects from first chain
+colMeans(samps[[1]][, paste0('b[', 1:nlevels(player_fac), ']')])
+
+# example trace plots for first chain
+plot(samps[[1]][, "beta_home"], type = "l", xlab = "iteration (post-burnin)", ylab = "beta_home")
+plot(samps[[1]][, "beta_dist"], type = "l", xlab = "iteration (post-burnin)", ylab = "beta_dist")
+
+# pool chains
+draws <- do.call(rbind, samps)  
+
+# posteriors
+hist(draws[, "beta0"],  breaks = 40, freq = FALSE, main = "beta0",  xlab = "")
+hist(draws[, "beta_home"],  breaks = 40, freq = FALSE, main = "beta_home",  xlab = "")
+hist(draws[, "beta_dist"],  breaks = 40, freq = FALSE, main = "beta_dist",  xlab = "")
+hist(draws[, "sigma_b"],breaks = 40, freq = FALSE, main = "sigma_b",xlab = "")
+
+# posterior means of coefficients (excluding random effects)
+apply(draws[, c("beta0", "beta_home", "beta_dist")], 2, mean)
+
+# credible intervals of coefficients (excluding random effects)
+lwr <- apply(draws[, c("beta0", "beta_home", "beta_dist")], 2, function(.x) quantile(.x, probs = 0.025))
+upr <- apply(draws[, c("beta0", "beta_home", "beta_dist")], 2, function(.x) quantile(.x, probs = 0.975))
+rbind(lwr = lwr, upr = upr)
+
+# posterior means for groupwise intercepts (beta0 + b[j])
+ints <- apply(draws[, paste0('b[', 1:86, ']')], 2, mean) + 
+  mean(draws[, 'beta0'])
+
+head(data.frame(ints))
+hist(ints)
+```
+
+## What About Number of Points?
+
+```{r}
+data("nba_nuggets_shots", package = "ISAR")
+df_pts <- nba_nuggets_shots |>
+  filter(isShotAttempted,
+         typeShot %in% c("3PT Field Goal", "2PT Field Goal")) |>
+  mutate(home = as.integer(slugTeamHome == "DEN"),
+         pts = case_when(typeShot == "3PT Field Goal" ~ 3,
+                         typeShot == "2PT Field Goal" ~ 2)) |>
+  group_by(idGame, idPlayer, namePlayer) |>
+  summarize(
+    y = sum(pts),
+    home = first(home),
+    mean_dist = mean(distanceShot, na.rm = TRUE),
+    .groups = "drop"
+  )
+head(df_pts)
+```
+
+```{r}
+y      <- df_pts$y
+dist   <- df_pts$mean_dist
+home   <- df_pts$home
+player <- df_pts$idPlayer
+
+player_fac <- factor(df_pts$idPlayer)
+player     <- as.integer(player_fac)
+G          <- nlevels(player_fac)
+N          <- length(y)
+
+code <- nimbleCode({
+  
+  # fixed effects specification
+  for (j in 1:N) {
+    y[j] ~ dpois(lambda[j])
+    log(lambda[j]) <- beta0 + beta_dist * dist[j] + beta_home * home[j] + b[player[j]]
+  }
+  
+  # random effects specification
+  for (i in 1:G) {
+    b[i] ~ dnorm(0, sd = sigma_b)
+  }
+  
+  # priors on coefficients
+  beta0 ~ dnorm(0, sd = 10)
+  beta_dist ~ dnorm(0, sd = 10)
+  beta_home ~ dnorm(0, sd = 10)
+  
+  # half-normal prior for sigma_b via |t|
+  t ~ dnorm(0, sd = 1)
+  sigma_b <- abs(t)
+})
+
+constants <- list(N = N, G = G, dist = dist, home = home, player = player)
+data_list <- list(y = y)
+
+inits <- function() list(
+  beta0 = 0, beta_dist = 0, beta_home = 0,
+  b = rep(0, G),
+  t = 1
+)
+
+m <- nimbleModel(code, constants = constants, data = data_list, inits = inits())
+cm <- compileNimble(m)
+
+conf <- configureMCMC(m, monitors = c("beta0", "beta_dist", "beta_home", "sigma_b", "b"))
+mcmc <- buildMCMC(conf)
+cmcmc <- compileNimble(mcmc, project = m, resetFunctions = TRUE)
+
+samps <- runMCMC(
+  cmcmc,
+  niter = 8000,
+  nburnin = 2000,
+  nchains = 2,
+  setSeed = TRUE
+)
+
+colMeans(samps[[1]][, c("beta0", "beta_home", "beta_dist", "sigma_b")])
+
+# draws for random effects from first chain
+colMeans(samps[[1]][, paste0('b[', 1:nlevels(player_fac), ']')])
+
+# example trace plots for first chain
+plot(samps[[1]][, "beta_home"], type = "l", xlab = "iteration (post-burnin)", ylab = "beta_home")
+plot(samps[[1]][, "beta_dist"], type = "l", xlab = "iteration (post-burnin)", ylab = "beta_dist")
+
+# pool chains
+draws <- do.call(rbind, samps)  
+
+# posteriors
+hist(draws[, "beta0"],  breaks = 40, freq = FALSE, main = "beta0",  xlab = "")
+hist(draws[, "beta_home"],  breaks = 40, freq = FALSE, main = "beta_home",  xlab = "")
+hist(draws[, "beta_dist"],  breaks = 40, freq = FALSE, main = "beta_dist",  xlab = "")
+hist(draws[, "sigma_b"],breaks = 40, freq = FALSE, main = "sigma_b",xlab = "")
+
+# posterior means of coefficients (excluding random effects)
+apply(draws[, c("beta0", "beta_home", "beta_dist")], 2, mean)
+
+# credible intervals of coefficients (excluding random effects)
+lwr <- apply(draws[, c("beta0", "beta_home", "beta_dist")], 2, function(.x) quantile(.x, probs = 0.025))
+upr <- apply(draws[, c("beta0", "beta_home", "beta_dist")], 2, function(.x) quantile(.x, probs = 0.975))
+rbind(lwr = lwr, upr = upr)
+
+# posterior means for groupwise intercepts (beta0 + b[j])
+ints <- apply(draws[, paste0('b[', 1:86, ']')], 2, mean) + 
+  mean(draws[, 'beta0'])
+
+head(data.frame(ints))
+hist(ints)
+```
