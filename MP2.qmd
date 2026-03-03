@@ -7,6 +7,8 @@ format: html
 ## Load Denver Nuggets Shot Data
 
 ```{r}
+library(tidyverse)
+library(nimble)
 ## --- application ---
 
 # shot attempt count data
@@ -96,6 +98,7 @@ colMeans(samps[[1]][, c("beta0", "beta_home", "beta_dist", "sigma_b")])
 colMeans(samps[[1]][, paste0('b[', 1:nlevels(player_fac), ']')])
 
 # example trace plots for first chain
+plot(samps[[1]][, "beta0"], type = "l", xlab = "iteration (post-burnin)", ylab = "beta0")
 plot(samps[[1]][, "beta_home"], type = "l", xlab = "iteration (post-burnin)", ylab = "beta_home")
 plot(samps[[1]][, "beta_dist"], type = "l", xlab = "iteration (post-burnin)", ylab = "beta_dist")
 
@@ -209,6 +212,7 @@ colMeans(samps[[1]][, paste0('b[', 1:nlevels(player_fac), ']')])
 
 # example trace plots for first chain
 plot(samps[[1]][, "beta_home"], type = "l", xlab = "iteration (post-burnin)", ylab = "beta_home")
+plot(samps[[1]][, "beta0"], type = "l", xlab = "iteration (post-burnin)", ylab = "beta0")
 plot(samps[[1]][, "beta_dist"], type = "l", xlab = "iteration (post-burnin)", ylab = "beta_dist")
 
 # pool chains
